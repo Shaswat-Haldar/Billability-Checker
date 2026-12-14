@@ -33,11 +33,14 @@ from billability.security.temp_manager import (
     request_temp_dir,
 )
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_PROJECT_ROOT = _REPO_ROOT if (_REPO_ROOT / "frontend").exists() else Path.cwd()
 _BACKEND_DIR = _PROJECT_ROOT / "backend"
 _TEMPLATES_DIR = _PROJECT_ROOT / "frontend" / "templates"
 _STATIC_DIR = _PROJECT_ROOT / "frontend" / "static"
-_CONFIG_DIR = _BACKEND_DIR / "config"
+_CONFIG_DIR = (
+    _BACKEND_DIR / "config" if (_BACKEND_DIR / "config").exists() else _PROJECT_ROOT / "config"
+)
 
 _SESSION_COOKIE = "billability_sid"
 _CSRF_COOKIE = "billability_csrf"
