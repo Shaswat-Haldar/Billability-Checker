@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Advanced Search — Billability Checker{% endblock %}
+{% block content %}
+
+<section class="card" aria-labelledby="search-heading">
+  <h1 id="search-heading">Advanced Search by BM Number</h1>
+  <p class="help-text">
+    Enter a BM Number (e.g. <span class="mono">BM-00101099_003</span>) to inspect its roll-up verdict and all associated work items.
+  </p>
+
+  <form class="filter-form" method="get" action="/results/{{ run_id }}/search">
+    <div class="form-field">
+      <label for="bm_query">BM Number</label>
+      <input
+        id="bm_query"
+        name="bm"
+        type="text"
+        class="mono"
+        placeholder="BM-00101099_003"
+        value="{{ bm_query }}"
+        required
+      >
+    </div>
+    <button type="submit" class="btn btn-primary">Search</button>
+    <a class="btn btn-secondary" href="/results/{{ run_id }}">Back to Results</a>
+  </form>
+</section>
+
+{% if bm_query %}
+  {% if bm_verdict or wi_rows %}
+    {% if bm_verdict %}
+    <section class="card" aria-labelledby="bm-summary-heading">
+      <h2 id="bm-summary-heading">BM Roll-up: <span class="mono">{{ bm_verdict.bm_number }}</span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>BM Number</th>
+              <th>Verdict</th>
+              <th>WI Count</th>
+              <th>OK</th>
+              <th>NOT OK</th>
+              <th>Failing Rules</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono">{{ bm_verdict.bm_number }}</td>
+              <td>
+                {% if bm_verdict.verdict.value == 'OK' %}
+                <span class="badge badge-ok">&#10003; OK</span>
+                {% else %}
+                <span class="badge badge-fail">&#10007; NOT OK</span>
+                {% endif %}
+              </td>
+              <td>{{ bm_verdict.wi_count }}</td>
+              <td>{{ bm_verdict.ok_count }}</td>
+              <td>{{ bm_verdict.not_ok_count }}</td>
+              <td>{{ bm_verdict.failing_rules|join(', ') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="card" aria-labelledby="wi-matches-heading">
+      <h2 id="wi-matches-heading">Matching Work Items ({{ wi_rows|length }})</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>WI ID</th>
+              <th>Type</th>
+              <th>Title</th>
+              {% if include_assignee %}
+              <th>Assignee</th>
+              {% endif %}
+              <th>BM Number(s)</th>
+              <th>Result</th>
+              <th>Failed Rules</th>
+              <th>Rules</th>
+              <th>Comments</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in wi_rows %}
+            {% set wv = row.wv %}
+            {% set wi = wv.work_item %}
+            <tr>
+              <td class="mono">{{ wi.wi_id }}</td>
+              <td>{{ wi.wi_type }}</td>
+              <td>{{ wi.title }}</td>
+              {% if include_assignee %}
+              <td>{{ wi.assignee }}</td>
+              {% endif %}
+              <td class="mono">{{ wi.bm_numbers|join(', ') if wi.bm_numbers else wi.raw_bm_cell }}</td>
+              <td>
+                {% if wv.verdict.value == 'OK' %}
+                <span class="badge badge-ok">&#10003; OK</span>
+                {% else %}
+                <span class="badge badge-fail">&#10007; NOT OK</span>
+                {% endif %}
+              </td>
+              <td>{{ wv.failed_rules|join(', ') }}</td>
+              <td>
+                <div class="chips">
+                  {% for rid, st in row.chips %}
+                    {% if st == 'PASS' %}
+                    <span class="chip badge-ok">{{ rid }}: OK</span>
+                    {% elif st in ['FAIL', 'ERROR'] %}
+                    <span class="chip badge-fail">{{ rid }}: {{ st }}</span>
+                    {% elif st == 'WARN' %}
+                    <span class="chip badge-warn">{{ rid }}: WARN</span>
+                    {% else %}
+                    <span class="chip badge-muted">{{ rid }}: {{ st }}</span>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+              </td>
+              <td>{{ wv.comments }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% else %}
+    <section class="card" role="status">
+      <p>No matching records found for <strong class="mono">{{ bm_query }}</strong> in this run.</p>
+    </section>
+  {% endif %}
+{% endif %}
+
+{% endblock %}

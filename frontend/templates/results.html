@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Results — Billability Checker{% endblock %}
+{% block content %}
+{% set meta = result.metadata %}
+
+<div aria-live="polite" class="meta-bar">
+  <span><strong>Run ID:</strong> <span class="mono">{{ meta.run_id[:12] }}</span></span>
+  <span><strong>Ruleset:</strong> {{ meta.ruleset_id }} v{{ meta.ruleset_version }}</span>
+  <span><strong>Reference Date:</strong> {{ meta.reference_date.isoformat() }}</span>
+  <span><strong>RQO:</strong> {{ meta.rqo_filename }} (<span class="mono">{{ meta.rqo_sha256[:12] }}</span>)</span>
+  <span><strong>MCR:</strong> {{ meta.mcr_filename }} (<span class="mono">{{ meta.mcr_sha256[:12] }}</span>)</span>
+</div>
+
+{% if result.internal_errors %}
+<div class="alert alert-error" role="alert">
+  <strong>Internal Rule Errors:</strong>
+  <ul>
+    {% for err in result.internal_errors %}
+    <li>{{ err }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<section class="kpi-grid" aria-label="Summary metrics">
+  <div class="kpi-card">
+    <div class="kpi-label">Total Work Items</div>
+    <div class="kpi-value">{{ meta.total_wis }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">OK</div>
+    <div class="kpi-value">{{ meta.ok_count }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">NOT OK</div>
+    <div class="kpi-value">{{ meta.not_ok_count }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">With Warnings</div>
+    <div class="kpi-value">{{ meta.warning_wi_count }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Data Quality Issues</div>
+    <div class="kpi-value">{{ meta.dq_issue_count }}</div>
+  </div>
+</section>
+
+<section class="card no-print" aria-label="Actions and view selector">
+  <div class="actions">
+    {% if report_available %}
+    <a class="btn btn-primary" href="/results/{{ meta.run_id }}/download">Download Excel Report (.xlsx)</a>
+    {% else %}
+    <span class="help-text">Excel report already downloaded or expired.</span>
+    {% endif %}
+    <a class="btn btn-secondary" href="/results/{{ meta.run_id }}/search">Advanced Search</a>
+  </div>
+
+  <div class="tabs" role="navigation" aria-label="Result views">
+    <a class="tab {% if active_view == 'wis' %}tab-active{% endif %}"
+       href="/results/{{ meta.run_id }}?view=wis&verdict={{ filter_verdict }}&rule={{ filter_rule }}&wi_type={{ filter_type }}">
+      Work Items ({{ result.wi_verdicts|length }})
+    </a>
+    <a class="tab {% if active_view == 'bms' %}tab-active{% endif %}"
+       href="/results/{{ meta.run_id }}?view=bms">
+      BM Rollup ({{ result.bm_verdicts|length }})
+    </a>
+    <a class="tab {% if active_view == 'dq' %}tab-active{% endif %}"
+       href="/results/{{ meta.run_id }}?view=dq">
+      Data Quality ({{ result.data_quality_findings|length }})
+    </a>
+  </div>
+
+  {% if top_failing_rules %}
+  <div class="top-failing">
+    <strong>Top Failing Rules:</strong>
+    {% for rid, cnt in top_failing_rules %}
+      {% if cnt > 0 %}
+      <span class="badge badge-fail">{{ rid }}: {{ cnt }}</span>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% if active_view == 'wis' %}
+<section class="card">
+  <form class="filter-form no-print" method="get" action="/results/{{ meta.run_id }}">
+    <input type="hidden" name="view" value="wis">
+    <div class="form-field">
+      <label for="verdict_filter">Result</label>
+      <select id="verdict_filter" name="verdict">
+        <option value="ALL" {% if filter_verdict == 'ALL' %}selected{% endif %}>All</option>
+        <option value="OK" {% if filter_verdict == 'OK' %}selected{% endif %}>OK</option>
+        <option value="NOT_OK" {% if filter_verdict == 'NOT_OK' %}selected{% endif %}>NOT OK</option>
+      </select>
+    </div>
+    <div class="form-field">
+      <label for="rule_filter">Failed Rule</label>
+      <select id="rule_filter" name="rule">
+        <option value="">Any</option>
+        {% for rid in enabled_rule_ids %}
+        <option value="{{ rid }}" {% if filter_rule == rid %}selected{% endif %}>{{ rid }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-field">
+      <label for="type_filter">Type</label>
+      <select id="type_filter" name="wi_type">
+        <option value="">All Types</option>
+        {% for t in all_types %}
+        <option value="{{ t }}" {% if filter_type == t %}selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-secondary">Apply Filters</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>WI ID</th>
+          <th>Type</th>
+          <th>Title</th>
+          {% if ruleset.output.include_assignee %}
+          <th>Assignee</th>
+          {% endif %}
+          <th>BM Number(s)</th>
+          <th>Result</th>
+          <th>Failed Rules</th>
+          <th>Rules</th>
+          <th>Comments</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in wi_rows %}
+        {% set wv = row.wv %}
+        {% set wi = wv.work_item %}
+        <tr>
+          <td class="mono">{{ wi.wi_id }}</td>
+          <td>{{ wi.wi_type }}</td>
+          <td>{{ wi.title }}</td>
+          {% if ruleset.output.include_assignee %}
+          <td>{{ wi.assignee }}</td>
+          {% endif %}
+          <td class="mono">{{ wi.bm_numbers|join(', ') if wi.bm_numbers else wi.raw_bm_cell }}</td>
+          <td>
+            {% if wv.verdict.value == 'OK' %}
+            <span class="badge badge-ok">&#10003; OK</span>
+            {% else %}
+            <span class="badge badge-fail">&#10007; NOT OK</span>
+            {% endif %}
+          </td>
+          <td>{{ wv.failed_rules|join(', ') }}</td>
+          <td>
+            <div class="chips">
+              {% for rid, st in row.chips %}
+                {% if st == 'PASS' %}
+                <span class="chip badge-ok">{{ rid }}: OK</span>
+                {% elif st in ['FAIL', 'ERROR'] %}
+                <span class="chip badge-fail">{{ rid }}: {{ st }}</span>
+                {% elif st == 'WARN' %}
+                <span class="chip badge-warn">{{ rid }}: WARN</span>
+                {% else %}
+                <span class="chip badge-muted">{{ rid }}: {{ st }}</span>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </td>
+          <td>{{ wv.comments }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif active_view == 'bms' %}
+<section class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>BM Number</th>
+          <th>Verdict</th>
+          <th>WI Count</th>
+          <th>OK</th>
+          <th>NOT OK</th>
+          <th>Failing Rules</th>
+          <th>Work Items</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for bv in result.bm_verdicts %}
+        <tr>
+          <td class="mono">{{ bv.bm_number }}</td>
+          <td>
+            {% if bv.verdict.value == 'OK' %}
+            <span class="badge badge-ok">&#10003; OK</span>
+            {% else %}
+            <span class="badge badge-fail">&#10007; NOT OK</span>
+            {% endif %}
+          </td>
+          <td>{{ bv.wi_count }}</td>
+          <td>{{ bv.ok_count }}</td>
+          <td>{{ bv.not_ok_count }}</td>
+          <td>{{ bv.failing_rules|join(', ') }}</td>
+          <td class="mono">{{ bv.wi_ids|join(', ') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif active_view == 'dq' %}
+<section class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Severity</th>
+          <th>Sheet</th>
+          <th>Row</th>
+          <th>Message</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for dq in result.data_quality_findings %}
+        <tr>
+          <td class="mono">{{ dq.code }}</td>
+          <td>{{ dq.severity.value }}</td>
+          <td>{{ dq.sheet }}</td>
+          <td>{{ dq.row_ref }}</td>
+          <td>{{ dq.message }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

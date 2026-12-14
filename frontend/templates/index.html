@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Run Check — Billability Checker{% endblock %}
+{% block content %}
+
+{% if cached_rqo or cached_mcr %}
+<section class="card" aria-labelledby="cached-heading">
+  <h2 id="cached-heading">Ingested Documents (In Memory)</h2>
+  <p class="help-text">
+    Previously ingested documents are kept in memory for your session. Upload a file only if you want to replace it.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Document</th>
+          <th>Filename</th>
+          <th>SHA-256</th>
+          <th>Ingested At (UTC)</th>
+          <th>Summary</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if cached_rqo %}
+        <tr>
+          <td><strong>RQO Export</strong></td>
+          <td>{{ cached_rqo.filename }}</td>
+          <td class="mono">{{ cached_rqo.sha256[:12] }}</td>
+          <td>{{ cached_rqo.ingested_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td>{{ cached_rqo.summary }}</td>
+        </tr>
+        {% endif %}
+        {% if cached_mcr %}
+        <tr>
+          <td><strong>MCR Plan</strong></td>
+          <td>{{ cached_mcr.filename }}</td>
+          <td class="mono">{{ cached_mcr.sha256[:12] }}</td>
+          <td>{{ cached_mcr.ingested_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td>{{ cached_mcr.summary }}</td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+  <form action="/cache/clear" method="post" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-secondary">Clear Cached Documents</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card" aria-labelledby="upload-heading">
+  <h1 id="upload-heading">Upload Workbooks</h1>
+  <p class="help-text">
+    Files are processed in memory and deleted immediately after the run. No row-level data is stored on disk or logged.
+  </p>
+
+  <form action="/check" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="form-grid">
+      <div class="form-field">
+        <label for="rqo_file">RQO Export (.xlsx / .xls)</label>
+        <input id="rqo_file" name="rqo_file" type="file" accept=".xlsx,.xls" {% if not cached_rqo %}required{% endif %}>
+        <span class="help-text">
+          {% if cached_rqo %}
+          Optional — leave blank to reuse <strong>{{ cached_rqo.filename }}</strong>.
+          {% else %}
+          Work items workbook containing Account Number (BM).
+          {% endif %}
+        </span>
+      </div>
+
+      <div class="form-field">
+        <label for="mcr_file">MCR Plan (.xlsx / .xls)</label>
+        <input id="mcr_file" name="mcr_file" type="file" accept=".xlsx,.xls" {% if not cached_mcr %}required{% endif %}>
+        <span class="help-text">
+          {% if cached_mcr %}
+          Optional — leave blank to reuse <strong>{{ cached_mcr.filename }}</strong>.
+          {% else %}
+          MCR plan workbook (up to 50 MB / 500k rows).
+          {% endif %}
+        </span>
+      </div>
+
+      <div class="form-field">
+        <label for="ruleset_name">Ruleset</label>
+        <select id="ruleset_name" name="ruleset_name">
+          {% for rs in rulesets %}
+          <option value="{{ rs }}" {% if rs == "default_ruleset.yaml" %}selected{% endif %}>{{ rs }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label for="reference_date_str">Reference Date</label>
+        <input id="reference_date_str" name="reference_date_str" type="date" value="{{ today }}">
+        <span class="help-text">Used for MCR runway and staleness checks.</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="btn btn-primary">Run Billability Check</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} — Billability Checker{% endblock %}
+{% block content %}
+<section class="card" role="alert">
+  <h1>{{ title }}</h1>
+  <div class="alert alert-error">{{ message }}</div>
+  <a class="btn btn-primary" href="/">Return to Upload</a>
+</section>
+{% endblock %}

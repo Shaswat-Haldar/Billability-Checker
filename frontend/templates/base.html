@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en" {% if theme in ['light', 'dark'] %}data-theme="{{ theme }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Billability Checker{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div>
+        <a class="brand" href="/">Billability Checker</a>
+        <p class="subtitle">BM Number Validation (RQO vs MCR Plan)</p>
+      </div>
+      <nav class="no-print header-actions" aria-label="Primary">
+        <a class="btn btn-secondary" href="/">New Check</a>
+        {% if theme == 'dark' %}
+        <a class="btn btn-secondary" href="/theme?mode=light" aria-label="Switch to light mode">&#9728; Light Mode</a>
+        {% else %}
+        <a class="btn btn-secondary" href="/theme?mode=dark" aria-label="Switch to dark mode">&#9790; Dark Mode</a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

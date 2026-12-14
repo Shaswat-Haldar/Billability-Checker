@@ -1,0 +1,126 @@
+ruleset:
+  id: epm_default
+  version: 1
+  description: "RQO vs MCR plan billability"
+
+schema_mapping:
+  rqo:
+    wi_id: "ID"
+    wi_type: "Type"
+    title: "Title"
+    bm_number: "Account Number"
+    rq1_effort: "RQ1 Effort"
+    lc_state: "LC-State"
+    assignee: "Assignee"
+    include_sheets: []
+    exclude_sheets:
+      - Team_Availability
+      - Load_Curve
+  mcr:
+    mcr_id: "MCR ID"
+    resource_group_id: "Resource Group ID"
+    status: "MCR ID Status"
+    planned_effort: "Planned Efforts"
+    start_date: "MCR Start Date"
+    end_date: "MCR End Date"
+    record_date: "Record Date"
+    unit: "Unit of Measure"
+    expected_unit: "H"
+
+bm_pattern: 'BM-\d{8}_\d{3}'
+
+reference_data:
+  required_rg_ids:
+    - "1040205"
+    - "1040201"
+    - "1020550"
+
+rules:
+  - id: R1
+    name: "BM Number present"
+    type: bm_present
+    enabled: true
+    severity: error
+    params:
+      applies_to_types:
+        - W
+        - I-FD
+        - I-FD/IRM
+
+  - id: R2
+    name: "BM mapped to required Resource Groups"
+    type: bm_has_resource_group
+    enabled: true
+    severity: error
+    depends_on:
+      - R1
+    params:
+      rg_ref: required_rg_ids
+      match_mode: any
+
+  - id: R3
+    name: "MCR ID Status = WORK"
+    type: mcr_status_in
+    enabled: true
+    severity: error
+    depends_on:
+      - R2
+    params:
+      allowed:
+        - WORK
+
+  - id: R4
+    name: "Planned Effort > RQ1 Effort"
+    type: planned_exceeds_rq1
+    enabled: true
+    severity: error
+    depends_on:
+      - R2
+    params:
+      comparison: gt
+      planned_scope: target_rgs
+      aggregation: per_bm_sum
+      missing_rq1: treat_as_na
+
+  - id: R5a
+    name: "MCR period future runway"
+    type: mcr_end_runway
+    enabled: true
+    severity: error
+    depends_on:
+      - R2
+    params:
+      fail_below_months: 2
+      warn_below_months: 3
+      sentinel_years: 10
+
+  - id: R5b
+    name: "MCR effort fits window"
+    type: effort_fits_window
+    enabled: true
+    severity: error
+    depends_on:
+      - R2
+    params:
+      hours_per_day: 8.5
+      working_days:
+        - Mon
+        - Tue
+        - Wed
+        - Thu
+        - Fri
+      planned_scope: target_rgs
+      fte_bands:
+        - up_to: 100
+          max_fte: 1
+        - up_to: 1000
+          max_fte: 3
+        - up_to: 10000
+          max_fte: 10
+        - up_to: null
+          max_fte: 40
+
+output:
+  include_assignee: true
+  max_comment_length: 500
+  stale_after_days: 30
