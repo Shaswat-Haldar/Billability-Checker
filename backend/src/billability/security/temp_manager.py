@@ -43,8 +43,9 @@ class StoredRun:
 class InMemoryRunStore:
     """Thread-safe-enough single-process TTL store for run results and reports."""
 
-    def __init__(self, ttl_seconds: int = 900) -> None:
+    def __init__(self, ttl_seconds: int = 900, max_entries: int = 3) -> None:
         self.ttl_seconds = ttl_seconds
+        self.max_entries = max_entries
         self._runs: dict[str, StoredRun] = {}
 
     def _evict_expired(self) -> None:
@@ -67,6 +68,9 @@ class InMemoryRunStore:
         report_bytes: bytes,
     ) -> None:
         self._evict_expired()
+        while len(self._runs) >= self.max_entries:
+            oldest_key = next(iter(self._runs))
+            self._runs.pop(oldest_key, None)
         self._runs[run_id] = StoredRun(
             result=result,
             ruleset=ruleset,
@@ -106,13 +110,18 @@ class CachedDocument:
 class InMemoryDocumentCache:
     """Per-session in-memory cache for ingested RQO and MCR workbooks."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_sessions: int = 3) -> None:
+        self.max_sessions = max_sessions
         self._store: dict[str, dict[str, CachedDocument]] = {}
 
     def get(self, session_id: str, kind: str) -> CachedDocument | None:
         return self._store.get(session_id, {}).get(kind)
 
     def put(self, session_id: str, kind: str, doc: CachedDocument) -> None:
+        if session_id not in self._store:
+            while len(self._store) >= self.max_sessions:
+                oldest_session = next(iter(self._store))
+                self._store.pop(oldest_session, None)
         self._store.setdefault(session_id, {})[kind] = doc
 
     def clear(self, session_id: str) -> None:

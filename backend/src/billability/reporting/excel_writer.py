@@ -45,7 +45,8 @@ def write_excel_report(
     """Write the 5-sheet billability Excel report with formula-injection sanitisation."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(
-        str(out_path), {"strings_to_formulas": False, "strings_to_urls": False}
+        str(out_path),
+        {"strings_to_formulas": False, "strings_to_urls": False, "constant_memory": True},
     )
 
     fmt_header = wb.add_format(

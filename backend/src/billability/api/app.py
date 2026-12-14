@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import hmac
 import secrets
 import time
@@ -374,6 +375,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                     report_bytes=report_bytes,
                 )
                 write_audit_record(cfg.audit_log_path, result.metadata)
+                gc.collect()
             except BillabilityError as exc:
                 return templates.TemplateResponse(
                     request,
