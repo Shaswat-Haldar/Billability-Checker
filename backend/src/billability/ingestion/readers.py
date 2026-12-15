@@ -24,6 +24,11 @@ from billability.ingestion.normalisers import (
     parse_date,
     parse_decimal,
 )
+from billability.ingestion.xlsx_stream import (
+    StreamingUnsupportedError,
+    list_sheet_names,
+    stream_columns,
+)
 from billability.validation.data_quality import check_mcr_staleness
 
 _QUANT_3 = Decimal("0.001")
@@ -351,17 +356,144 @@ def _to_decimal_3(val: float) -> Decimal:
     return Decimal(str(val)).quantize(_QUANT_3, rounding=ROUND_HALF_UP)
 
 
-def load_mcr_workbook(
+_MCR_LOGICAL_COLS = (
+    "mcr_id",
+    "resource_group_id",
+    "status",
+    "planned_effort",
+    "start_date",
+    "end_date",
+    "record_date",
+    "unit",
+)
+
+
+@dataclass
+class _MCRScan:
+    target_sheet: str
+    total_rows: int
+    distinct_mcr_ids: int
+    bad_unit_count: int
+    bad_units: list[str]
+    record_values: list[str]
+    filtered: pd.DataFrame
+
+
+def _scan_mcr_streaming(
     path: Path,
     mapping: MCRSchemaMapping,
     *,
     rqo_bm_set: frozenset[str],
-    required_rg_ids: list[str],
-    reference_date: date,
-    stale_after_days: int = 30,
-    max_rows: int = 500_000,
-) -> MCRLoadResult:
-    """Load MCR plan, validate columns, filter early to rqo_bm_set, and aggregate per BM."""
+    max_rows: int,
+) -> _MCRScan | None:
+    """Single-pass streaming scan of an MCR .xlsx file; returns None to fall back to legacy."""
+    if path.suffix.lower() != ".xlsx":
+        return None
+
+    path_str = str(path)
+    try:
+        sheets = list_sheet_names(path_str)
+    except StreamingUnsupportedError:
+        return None
+
+    if not sheets:
+        raise DataValidationError("MCR workbook has no sheets.")
+    target_sheet = "Sheet1" if "Sheet1" in sheets else sheets[0]
+
+    header_names = [
+        mapping.mcr_id,
+        mapping.resource_group_id,
+        mapping.status,
+        mapping.planned_effort,
+        mapping.start_date,
+        mapping.end_date,
+        mapping.record_date,
+        mapping.unit,
+    ]
+    try:
+        missing, row_iter = stream_columns(
+            path_str,
+            target_sheet,
+            header_names,
+            normalise_header=lambda s: normalize_text(s).casefold(),
+        )
+    except StreamingUnsupportedError:
+        return None
+
+    if missing:
+        return None
+
+    expected_unit = mapping.expected_unit.strip().upper()
+    total_rows = 0
+    distinct_ids: set[str] = set()
+    bad_unit_count = 0
+    bad_unit_set: set[str] = set()
+    seen_records: set[str] = set()
+    record_values: list[str] = []
+    kept_rows: list[tuple[str, str, str, str, str, str, str, str]] = []
+
+    try:
+        for row in row_iter:
+            total_rows += 1
+            if total_rows > max_rows:
+                raise DataValidationError(
+                    f"MCR workbook has {total_rows:,} rows, exceeding maximum of {max_rows:,}."
+                )
+
+            mcr_id = _cell_to_str(row[0]).strip().upper()
+            if mcr_id:
+                distinct_ids.add(mcr_id)
+
+            unit_val = _cell_to_str(row[7]).strip().upper()
+            if unit_val != expected_unit:
+                bad_unit_count += 1
+                if unit_val:
+                    bad_unit_set.add(unit_val)
+
+            raw_rec = _cell_to_str(row[6])
+            if raw_rec != "" and raw_rec not in seen_records:
+                seen_records.add(raw_rec)
+                record_values.append(raw_rec)
+
+            if mcr_id in rqo_bm_set:
+                kept_rows.append(
+                    (
+                        mcr_id,
+                        _cell_to_str(row[1]),
+                        _cell_to_str(row[2]),
+                        _cell_to_str(row[3]),
+                        _cell_to_str(row[4]),
+                        _cell_to_str(row[5]),
+                        raw_rec,
+                        unit_val,
+                    )
+                )
+    except StreamingUnsupportedError:
+        return None
+
+    if total_rows == 0:
+        raise DataValidationError(f"MCR sheet '{target_sheet}' is empty.")
+
+    filtered = pd.DataFrame(kept_rows, columns=list(_MCR_LOGICAL_COLS))
+    return _MCRScan(
+        target_sheet=target_sheet,
+        total_rows=total_rows,
+        distinct_mcr_ids=len(distinct_ids),
+        bad_unit_count=bad_unit_count,
+        bad_units=sorted(bad_unit_set),
+        record_values=record_values,
+        filtered=filtered,
+    )
+
+
+def _scan_mcr_legacy(
+    path: Path,
+    mapping: MCRSchemaMapping,
+    *,
+    rqo_bm_set: frozenset[str],
+    max_rows: int,
+) -> _MCRScan:
+    """Whole-sheet fallback MCR loader using calamine or openpyxl."""
     engine = _excel_engine(path)
     try:
         wb, sheets = _open_workbook_sheets(path, engine)
@@ -404,41 +536,70 @@ def load_mcr_workbook(
         raise DataValidationError(f"MCR sheet '{target_sheet}' is empty.")
 
     mcr_id_col = col_map["mcr_id"]
-    rg_col = col_map["resource_group_id"]
-    status_col = col_map["status"]
-    effort_col = col_map["planned_effort"]
-    start_col = col_map["start_date"]
-    end_col = col_map["end_date"]
     record_col = col_map["record_date"]
     unit_col = col_map["unit"]
 
-    # Normalise MCR ID vectorised for early filtering and distinct count
     df[mcr_id_col] = df[mcr_id_col].fillna("").astype(str).str.strip().str.upper()
     distinct_mcr_ids = int(df.loc[df[mcr_id_col] != "", mcr_id_col].nunique())
 
-    findings: list[DataQualityFinding] = []
-
-    # Check Unit of Measure across all rows (vectorised)
     units = df[unit_col].fillna("").astype(str).str.strip().str.upper()
     expected_unit = mapping.expected_unit.strip().upper()
     bad_unit_count = int((units != expected_unit).sum())
-    if bad_unit_count > 0:
-        bad_units = sorted(set(units[units != expected_unit].unique()) - {""})
+    bad_units = sorted(set(units[units != expected_unit].unique()) - {""}) if bad_unit_count else []
+
+    record_values = [str(v) for v in df[record_col].dropna().unique() if str(v) != ""]
+
+    filtered = df[df[mcr_id_col].isin(rqo_bm_set)].copy()
+    rename_map = {col_map[k]: k for k in _MCR_LOGICAL_COLS}
+    filtered = filtered.rename(columns=rename_map)
+
+    return _MCRScan(
+        target_sheet=target_sheet,
+        total_rows=total_rows,
+        distinct_mcr_ids=distinct_mcr_ids,
+        bad_unit_count=bad_unit_count,
+        bad_units=bad_units,
+        record_values=record_values,
+        filtered=filtered,
+    )
+
+
+def load_mcr_workbook(
+    path: Path,
+    mapping: MCRSchemaMapping,
+    *,
+    rqo_bm_set: frozenset[str],
+    required_rg_ids: list[str],
+    reference_date: date,
+    stale_after_days: int = 30,
+    max_rows: int = 500_000,
+) -> MCRLoadResult:
+    """Load MCR plan, validate columns, filter early to rqo_bm_set, and aggregate per BM."""
+    scan = _scan_mcr_streaming(path, mapping, rqo_bm_set=rqo_bm_set, max_rows=max_rows)
+    if scan is None:
+        scan = _scan_mcr_legacy(path, mapping, rqo_bm_set=rqo_bm_set, max_rows=max_rows)
+
+    target_sheet = scan.target_sheet
+    total_rows = scan.total_rows
+    distinct_mcr_ids = scan.distinct_mcr_ids
+    expected_unit = mapping.expected_unit.strip().upper()
+    findings: list[DataQualityFinding] = []
+
+    if scan.bad_unit_count > 0:
         findings.append(
             DataQualityFinding(
                 code="MCR_UNEXPECTED_UNIT",
                 severity=DataQualitySeverity.WARNING,
                 sheet=target_sheet,
                 message=(
-                    f"{bad_unit_count} MCR row(s) have Unit of Measure != '{expected_unit}' "
-                    f"(found: {', '.join(bad_units[:5]) or 'blank'})."
+                    f"{scan.bad_unit_count} MCR row(s) have Unit of Measure != '{expected_unit}' "
+                    f"(found: {', '.join(scan.bad_units[:5]) or 'blank'})."
                 ),
             )
         )
 
-    # Extract Record Date for staleness check
     record_dates: set[date] = set()
-    for raw_rec in df[record_col].dropna().unique():
+    for raw_rec in scan.record_values:
         parsed_rec, is_bad = parse_date(raw_rec)
         if parsed_rec is not None:
             record_dates.add(parsed_rec)
@@ -462,8 +623,7 @@ def load_mcr_workbook(
         )
     )
 
-    # Early filter: keep only MCR rows whose MCR ID appears in the RQO BM set
-    filtered = df[df[mcr_id_col].isin(rqo_bm_set)].copy()
+    filtered = scan.filtered
     if filtered.empty:
         return MCRLoadResult(
             bm_records={},
@@ -472,6 +632,13 @@ def load_mcr_workbook(
             record_dates=frozenset(record_dates),
             findings=tuple(findings),
         )
+
+    mcr_id_col = "mcr_id"
+    rg_col = "resource_group_id"
+    status_col = "status"
+    effort_col = "planned_effort"
+    start_col = "start_date"
+    end_col = "end_date"
 
     # Normalise string columns on filtered subset
     filtered[rg_col] = filtered[rg_col].fillna("").astype(str).str.strip()

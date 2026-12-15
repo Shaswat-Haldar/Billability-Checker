@@ -82,6 +82,11 @@ Because the FastAPI backend serves the Jinja2 templates and static CSS from `fro
    - **Dockerfile Path:** `backend/Dockerfile`
    - **Docker Build Context Directory:** `.` (repository root)
 3. Ensure `backend/Dockerfile` binds to `0.0.0.0` and respects Render's `PORT` environment variable (e.g., `CMD ["sh", "-c", "uvicorn billability.api.app:app --host 0.0.0.0 --port ${PORT:-8000}"]`).
+4. **Render free-tier notes:** The free tier has 512 MB RAM, spins down after inactivity (causing a cold start on the next request), and uses a shared/small CPU so the first MCR upload can take longer. Keep **one uvicorn worker only** (do not add `--workers`) and `MALLOC_ARENA_MAX=2`.
+
+## Known Limitations
+
+- The in-memory document cache (`InMemoryDocumentCache`) stores a **filtered** MCR containing only the BM numbers present in the RQO it was first loaded with. Uploading a different RQO against a cached MCR requires re-uploading the MCR workbook.
 
 ## Troubleshooting
 - **Missing or unexpected columns:** Verify `schema_mapping` in `backend/config/default_ruleset.yaml` matches your workbook headers (trimmed, case-insensitive).
