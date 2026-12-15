@@ -52,6 +52,26 @@ uv run python -m billability run `
 ```
 Exit codes: `0` = success, `1` = `NOT OK` items found (with `--fail-on-not-ok`), `2` = configuration or data validation error.
 
+## Fresh Start from `billability-checker-deploy.zip`
+
+The deployment archive (`billability-checker-deploy.zip`) contains only the runtime files (`backend/src/`, `backend/config/`, `backend/pyproject.toml`, `backend/uv.lock`, `backend/Dockerfile`, and `frontend/`). It excludes `.venv/`, `backend/tests/`, caches, logs, and markdown docs.
+
+To run from a freshly extracted zip:
+
+```powershell
+# 1. Extract the archive and enter backend/
+Expand-Archive -Path billability-checker-deploy.zip -DestinationPath billability-checker
+cd billability-checker/backend
+
+# 2. Create the virtual environment and install dependencies
+uv sync --python 3.14.7 --no-dev
+
+# 3. Start the Web UI
+uv run uvicorn billability.api.app:app --host 127.0.0.1 --port 8000
+```
+
+> **Note:** `backend/tests/` is excluded from the deployment zip. To run the test suite and quality gates, clone the full repository instead.
+
 ## Ruleset Authoring Guide
 
 Rules are configured in YAML (`backend/config/default_ruleset.yaml`) and validated strictly by Pydantic (`extra="forbid"`, cycle detection, unique IDs).
