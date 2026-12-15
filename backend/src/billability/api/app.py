@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
+import anyio
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +25,7 @@ from billability.domain.exceptions import BillabilityError
 from billability.domain.models import RuleStatus, Verdict, WIVerdict
 from billability.engine.pipeline import load_holidays_csv, run_evaluation
 from billability.ingestion.readers import load_mcr_workbook, load_rqo_workbook
-from billability.reporting.excel_writer import write_excel_report
+from billability.reporting.excel_writer import write_excel_report, write_results_excel
 from billability.security.file_checks import compute_sha256, validate_upload_file
 from billability.security.logging_filter import configure_logging
 from billability.security.temp_manager import (
@@ -115,14 +116,18 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         return response
 
     @app.get("/health")
-    def health() -> JSONResponse:
+    async def health() -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
     @app.get("/theme")
     def set_theme(request: Request, mode: str = "dark") -> RedirectResponse:
         chosen = mode if mode in {"light", "dark"} else "dark"
         referer = request.headers.get("referer", "/")
-        target = referer if referer.startswith("/") or "127.0.0.1" in referer or "localhost" in referer else "/"
+        target = (
+            referer
+            if referer.startswith("/") or "127.0.0.1" in referer or "localhost" in referer
+            else "/"
+        )
         resp = RedirectResponse(url=target, status_code=303)
         resp.set_cookie(_THEME_COOKIE, chosen, httponly=True, samesite="lax")
         return resp
@@ -283,11 +288,13 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                         max_compression_ratio=cfg.max_compression_ratio,
                     )
                     rqo_sha = compute_sha256(rqo_tmp)
-                    rqo_res = load_rqo_workbook(
-                        rqo_tmp,
-                        ruleset.schema_mapping.rqo,
-                        bm_pattern=ruleset.bm_pattern,
-                        max_rows=cfg.max_rows,
+                    rqo_res = await anyio.to_thread.run_sync(
+                        lambda: load_rqo_workbook(
+                            rqo_tmp,
+                            ruleset.schema_mapping.rqo,
+                            bm_pattern=ruleset.bm_pattern,
+                            max_rows=cfg.max_rows,
+                        )
                     )
                     rqo_name = Path(rqo_file.filename or "rqo.xlsx").name
                     app.state.doc_cache.put(
@@ -320,14 +327,16 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                         max_compression_ratio=cfg.max_compression_ratio,
                     )
                     mcr_sha = compute_sha256(mcr_tmp)
-                    mcr_res = load_mcr_workbook(
-                        mcr_tmp,
-                        ruleset.schema_mapping.mcr,
-                        rqo_bm_set=rqo_res.bm_set,
-                        required_rg_ids=ruleset.reference_data.required_rg_ids,
-                        reference_date=ref_date,
-                        stale_after_days=ruleset.output.stale_after_days,
-                        max_rows=cfg.max_rows,
+                    mcr_res = await anyio.to_thread.run_sync(
+                        lambda: load_mcr_workbook(
+                            mcr_tmp,
+                            ruleset.schema_mapping.mcr,
+                            rqo_bm_set=rqo_res.bm_set,
+                            required_rg_ids=ruleset.reference_data.required_rg_ids,
+                            reference_date=ref_date,
+                            stale_after_days=ruleset.output.stale_after_days,
+                            max_rows=cfg.max_rows,
+                        )
                     )
                     mcr_name = Path(mcr_file.filename or "mcr.xlsx").name
                     app.state.doc_cache.put(
@@ -348,23 +357,25 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                     mcr_name = cached_mcr.filename
 
                 holidays = load_holidays_csv(cfg.holidays_file)
-                result = run_evaluation(
-                    ruleset=ruleset,
-                    work_items=rqo_res.work_items,
-                    bm_records=mcr_res.bm_records,
-                    reference_date=ref_date,
-                    rqo_filename=rqo_name,
-                    rqo_sha256=rqo_sha,
-                    mcr_filename=mcr_name,
-                    mcr_sha256=mcr_sha,
-                    mcr_row_count=mcr_res.total_rows,
-                    mcr_distinct_ids=mcr_res.distinct_mcr_ids,
-                    data_quality_findings=rqo_res.findings + mcr_res.findings,
-                    holidays=holidays,
-                    user=user,
+                result = await anyio.to_thread.run_sync(
+                    lambda: run_evaluation(
+                        ruleset=ruleset,
+                        work_items=rqo_res.work_items,
+                        bm_records=mcr_res.bm_records,
+                        reference_date=ref_date,
+                        rqo_filename=rqo_name,
+                        rqo_sha256=rqo_sha,
+                        mcr_filename=mcr_name,
+                        mcr_sha256=mcr_sha,
+                        mcr_row_count=mcr_res.total_rows,
+                        mcr_distinct_ids=mcr_res.distinct_mcr_ids,
+                        data_quality_findings=rqo_res.findings + mcr_res.findings,
+                        holidays=holidays,
+                        user=user,
+                    )
                 )
 
-                write_excel_report(result, ruleset, report_tmp)
+                await anyio.to_thread.run_sync(write_excel_report, result, ruleset, report_tmp)
                 report_bytes = report_tmp.read_bytes()
 
                 app.state.run_store.put(
@@ -375,7 +386,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                     report_bytes=report_bytes,
                 )
                 write_audit_record(cfg.audit_log_path, result.metadata)
-                gc.collect()
+                await anyio.to_thread.run_sync(gc.collect)
             except BillabilityError as exc:
                 return templates.TemplateResponse(
                     request,
@@ -529,6 +540,50 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             )
         headers = {
             "Content-Disposition": f'attachment; filename="billability_report_{run_id}.xlsx"',
+            "Cache-Control": "no-store",
+        }
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers,
+        )
+
+    @app.get("/results/{run_id}/download-results", response_model=None)
+    def download_results(
+        request: Request,
+        run_id: str,
+        view: str = "wis",
+        verdict: str = "ALL",
+        rule: str = "",
+        wi_type: str = "",
+    ) -> Response:
+        sid = request.cookies.get(_SESSION_COOKIE, "")
+        stored = app.state.run_store.get(run_id, sid)
+        if stored is None:
+            return templates.TemplateResponse(
+                request,
+                "error.html",
+                {
+                    "title": "Results Unavailable",
+                    "message": "This validation run has expired or belongs to another session.",
+                    "theme": request.cookies.get(_THEME_COOKIE, ""),
+                },
+                status_code=404,
+            )
+        with request_temp_dir() as tmp_dir:
+            out_tmp = tmp_dir / f"{secrets.token_hex(8)}.xlsx"
+            write_results_excel(
+                stored.result,
+                stored.ruleset,
+                out_tmp,
+                view=view,
+                verdict=verdict,
+                rule=rule,
+                wi_type=wi_type,
+            )
+            data = out_tmp.read_bytes()
+        headers = {
+            "Content-Disposition": f'attachment; filename="billability_results_{run_id}.xlsx"',
             "Cache-Control": "no-store",
         }
         return Response(

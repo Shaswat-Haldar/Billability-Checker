@@ -52,20 +52,19 @@
     {% else %}
     <span class="help-text">Excel report already downloaded or expired.</span>
     {% endif %}
+    <a class="btn btn-secondary" href="/results/{{ meta.run_id }}/download-results?view={{ active_view }}&verdict={{ filter_verdict }}&rule={{ filter_rule }}&wi_type={{ filter_type }}">Download Results</a>
     <a class="btn btn-secondary" href="/results/{{ meta.run_id }}/search">Advanced Search</a>
   </div>
 
   <div class="tabs" role="navigation" aria-label="Result views">
     <a class="tab {% if active_view == 'wis' %}tab-active{% endif %}"
-       href="/results/{{ meta.run_id }}?view=wis&verdict={{ filter_verdict }}&rule={{ filter_rule }}&wi_type={{ filter_type }}">
+      href="/results/{{ meta.run_id }}?view=wis&verdict={{ filter_verdict }}&rule={{ filter_rule }}&wi_type={{ filter_type }}">
       Work Items ({{ result.wi_verdicts|length }})
     </a>
-    <a class="tab {% if active_view == 'bms' %}tab-active{% endif %}"
-       href="/results/{{ meta.run_id }}?view=bms">
+    <a class="tab {% if active_view == 'bms' %}tab-active{% endif %}" href="/results/{{ meta.run_id }}?view=bms">
       BM Rollup ({{ result.bm_verdicts|length }})
     </a>
-    <a class="tab {% if active_view == 'dq' %}tab-active{% endif %}"
-       href="/results/{{ meta.run_id }}?view=dq">
+    <a class="tab {% if active_view == 'dq' %}tab-active{% endif %}" href="/results/{{ meta.run_id }}?view=dq">
       Data Quality ({{ result.data_quality_findings|length }})
     </a>
   </div>
@@ -74,9 +73,9 @@
   <div class="top-failing">
     <strong>Top Failing Rules:</strong>
     {% for rid, cnt in top_failing_rules %}
-      {% if cnt > 0 %}
-      <span class="badge badge-fail">{{ rid }}: {{ cnt }}</span>
-      {% endif %}
+    {% if cnt > 0 %}
+    <span class="badge badge-fail">{{ rid }}: {{ cnt }}</span>
+    {% endif %}
     {% endfor %}
   </div>
   {% endif %}
@@ -89,9 +88,9 @@
     <div class="form-field">
       <label for="verdict_filter">Result</label>
       <select id="verdict_filter" name="verdict">
-        <option value="ALL" {% if filter_verdict == 'ALL' %}selected{% endif %}>All</option>
-        <option value="OK" {% if filter_verdict == 'OK' %}selected{% endif %}>OK</option>
-        <option value="NOT_OK" {% if filter_verdict == 'NOT_OK' %}selected{% endif %}>NOT OK</option>
+        <option value="ALL" {% if filter_verdict=='ALL' %}selected{% endif %}>All</option>
+        <option value="OK" {% if filter_verdict=='OK' %}selected{% endif %}>OK</option>
+        <option value="NOT_OK" {% if filter_verdict=='NOT_OK' %}selected{% endif %}>NOT OK</option>
       </select>
     </div>
     <div class="form-field">
@@ -99,7 +98,7 @@
       <select id="rule_filter" name="rule">
         <option value="">Any</option>
         {% for rid in enabled_rule_ids %}
-        <option value="{{ rid }}" {% if filter_rule == rid %}selected{% endif %}>{{ rid }}</option>
+        <option value="{{ rid }}" {% if filter_rule==rid %}selected{% endif %}>{{ rid }}</option>
         {% endfor %}
       </select>
     </div>
@@ -108,7 +107,7 @@
       <select id="type_filter" name="wi_type">
         <option value="">All Types</option>
         {% for t in all_types %}
-        <option value="{{ t }}" {% if filter_type == t %}selected{% endif %}>{{ t }}</option>
+        <option value="{{ t }}" {% if filter_type==t %}selected{% endif %}>{{ t }}</option>
         {% endfor %}
       </select>
     </div>
@@ -155,15 +154,15 @@
           <td>
             <div class="chips">
               {% for rid, st in row.chips %}
-                {% if st == 'PASS' %}
-                <span class="chip badge-ok">{{ rid }}: OK</span>
-                {% elif st in ['FAIL', 'ERROR'] %}
-                <span class="chip badge-fail">{{ rid }}: {{ st }}</span>
-                {% elif st == 'WARN' %}
-                <span class="chip badge-warn">{{ rid }}: WARN</span>
-                {% else %}
-                <span class="chip badge-muted">{{ rid }}: {{ st }}</span>
-                {% endif %}
+              {% if st == 'PASS' %}
+              <span class="chip badge-ok">{{ rid }}: OK</span>
+              {% elif st in ['FAIL', 'ERROR'] %}
+              <span class="chip badge-fail">{{ rid }}: {{ st }}</span>
+              {% elif st == 'WARN' %}
+              <span class="chip badge-warn">{{ rid }}: WARN</span>
+              {% else %}
+              <span class="chip badge-muted">{{ rid }}: {{ st }}</span>
+              {% endif %}
               {% endfor %}
             </div>
           </td>

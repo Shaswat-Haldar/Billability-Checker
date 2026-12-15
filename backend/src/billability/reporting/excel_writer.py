@@ -253,3 +253,162 @@ def write_excel_report(
 
     wb.close()
     return out_path
+
+
+def _format_rule_chips(wv: WIVerdict, enabled_rule_ids: list[str]) -> str:
+    chips: list[str] = []
+    for rid in enabled_rule_ids:
+        st = _status_for_rule(wv, rid)
+        if st == RuleStatus.PASS.value:
+            chips.append(f"{rid}: OK")
+        elif st in {RuleStatus.FAIL.value, RuleStatus.ERROR.value, RuleStatus.WARN.value}:
+            chips.append(f"{rid}: {st}")
+        else:
+            chips.append(f"{rid}: {st}")
+    return ", ".join(chips)
+
+
+def write_results_excel(
+    result: RunResult,
+    ruleset: RulesetConfig,
+    out_path: Path,
+    *,
+    view: str = "wis",
+    verdict: str = "ALL",
+    rule: str = "",
+    wi_type: str = "",
+) -> Path:
+    """Write an Excel workbook matching the exact tables displayed on the results page."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb = xlsxwriter.Workbook(
+        str(out_path),
+        {"strings_to_formulas": False, "strings_to_urls": False, "constant_memory": True},
+    )
+
+    fmt_header = wb.add_format(
+        {
+            "bold": True,
+            "bg_color": "#1F2937",
+            "font_color": "#FFFFFF",
+            "border": 1,
+            "valign": "vcenter",
+        }
+    )
+    fmt_wrap = wb.add_format({"text_wrap": True, "valign": "top"})
+    fmt_plain = wb.add_format({"valign": "top"})
+    fmt_ok = wb.add_format({"bg_color": "#DCFCE7", "font_color": "#166534", "bold": True})
+    fmt_fail = wb.add_format({"bg_color": "#FEE2E2", "font_color": "#991B1B", "bold": True})
+
+    enabled_rule_ids = [r.id for r in ruleset.rules if r.enabled]
+    include_assignee = ruleset.output.include_assignee
+
+    def _write_wis_sheet() -> None:
+        ws = wb.add_worksheet("Work Items")
+        headers = ["WI ID", "Type", "Title"]
+        if include_assignee:
+            headers.append("Assignee")
+        headers.extend(["BM Number(s)", "Result", "Failed Rules", "Rules", "Comments"])
+        for c, h in enumerate(headers):
+            ws.write_string(0, c, h, fmt_header)
+
+        r_idx = 1
+        for wv in result.wi_verdicts:
+            if verdict == "OK" and wv.verdict != Verdict.OK:
+                continue
+            if verdict == "NOT_OK" and wv.verdict != Verdict.NOT_OK:
+                continue
+            if rule and rule not in wv.failed_rules:
+                continue
+            if wi_type and wv.work_item.wi_type != wi_type:
+                continue
+
+            wi = wv.work_item
+            bm_text = ", ".join(wi.bm_numbers) if wi.bm_numbers else wi.raw_bm_cell
+            result_text = "✓ OK" if wv.verdict == Verdict.OK else "✗ NOT OK"
+            result_fmt = fmt_ok if wv.verdict == Verdict.OK else fmt_fail
+            failed_text = ", ".join(wv.failed_rules)
+            rules_text = _format_rule_chips(wv, enabled_rule_ids)
+
+            col = 0
+            ws.write_string(r_idx, col, sanitize_excel_cell(wi.wi_id), fmt_plain)
+            col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(wi.wi_type), fmt_plain)
+            col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(wi.title), fmt_wrap)
+            col += 1
+            if include_assignee:
+                ws.write_string(r_idx, col, sanitize_excel_cell(wi.assignee), fmt_plain)
+                col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(bm_text), fmt_plain)
+            col += 1
+            ws.write_string(r_idx, col, result_text, result_fmt)
+            col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(failed_text), fmt_plain)
+            col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(rules_text), fmt_wrap)
+            col += 1
+            ws.write_string(r_idx, col, sanitize_excel_cell(wv.comments), fmt_wrap)
+            r_idx += 1
+
+        ws.freeze_panes(1, 0)
+        ws.set_column(0, 1, 18)
+        ws.set_column(2, 2, 36)
+        ws.set_column(len(headers) - 2, len(headers) - 1, 48)
+
+    def _write_bms_sheet() -> None:
+        ws = wb.add_worksheet("BM Rollup")
+        headers = [
+            "BM Number",
+            "Verdict",
+            "WI Count",
+            "OK",
+            "NOT OK",
+            "Failing Rules",
+            "Work Items",
+        ]
+        for c, h in enumerate(headers):
+            ws.write_string(0, c, h, fmt_header)
+
+        for r_idx, bv in enumerate(result.bm_verdicts, start=1):
+            verdict_text = "✓ OK" if bv.verdict == Verdict.OK else "✗ NOT OK"
+            verdict_fmt = fmt_ok if bv.verdict == Verdict.OK else fmt_fail
+            ws.write_string(r_idx, 0, sanitize_excel_cell(bv.bm_number), fmt_plain)
+            ws.write_string(r_idx, 1, verdict_text, verdict_fmt)
+            ws.write_number(r_idx, 2, bv.wi_count, fmt_plain)
+            ws.write_number(r_idx, 3, bv.ok_count, fmt_plain)
+            ws.write_number(r_idx, 4, bv.not_ok_count, fmt_plain)
+            ws.write_string(r_idx, 5, sanitize_excel_cell(", ".join(bv.failing_rules)), fmt_plain)
+            ws.write_string(r_idx, 6, sanitize_excel_cell(", ".join(bv.wi_ids)), fmt_wrap)
+
+        ws.freeze_panes(1, 0)
+        ws.set_column(0, 1, 20)
+        ws.set_column(5, 6, 40)
+
+    def _write_dq_sheet() -> None:
+        ws = wb.add_worksheet("Data Quality")
+        headers = ["Code", "Severity", "Sheet", "Row", "Message"]
+        for c, h in enumerate(headers):
+            ws.write_string(0, c, h, fmt_header)
+
+        for r_idx, dq in enumerate(result.data_quality_findings, start=1):
+            ws.write_string(r_idx, 0, sanitize_excel_cell(dq.code), fmt_plain)
+            ws.write_string(r_idx, 1, sanitize_excel_cell(dq.severity.value), fmt_plain)
+            ws.write_string(r_idx, 2, sanitize_excel_cell(dq.sheet), fmt_plain)
+            ws.write_string(r_idx, 3, sanitize_excel_cell(dq.row_ref), fmt_plain)
+            ws.write_string(r_idx, 4, sanitize_excel_cell(dq.message), fmt_wrap)
+
+        ws.freeze_panes(1, 0)
+        ws.set_column(0, 3, 22)
+        ws.set_column(4, 4, 65)
+
+    sheet_order = {
+        "wis": [_write_wis_sheet, _write_bms_sheet, _write_dq_sheet],
+        "bms": [_write_bms_sheet, _write_wis_sheet, _write_dq_sheet],
+        "dq": [_write_dq_sheet, _write_wis_sheet, _write_bms_sheet],
+    }.get(view, [_write_wis_sheet, _write_bms_sheet, _write_dq_sheet])
+
+    for writer in sheet_order:
+        writer()
+
+    wb.close()
+    return out_path

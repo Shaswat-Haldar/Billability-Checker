@@ -99,6 +99,22 @@ def test_end_to_end_upload_results_filters_download_and_audit(tmp_path: Path) ->
     assert client.get(f"{results_url}?view=bms").status_code == 200
     assert client.get(f"{results_url}?view=dq").status_code == 200
 
+    # Download Results matches exact results page tables
+    assert "Download Results" in res_page.text
+    dl_res = client.get(f"{results_url}/download-results")
+    assert dl_res.status_code == 200
+    assert dl_res.content[:2] == b"PK"
+    import io
+
+    import openpyxl
+
+    wb_res = openpyxl.load_workbook(io.BytesIO(dl_res.content), read_only=True)
+    assert wb_res.sheetnames == ["Work Items", "BM Rollup", "Data Quality"]
+    ws_wis = list(wb_res["Work Items"].iter_rows(values_only=True))
+    assert ws_wis[0][0] == "WI ID"
+    assert ws_wis[0][-1] == "Comments"
+    assert any(r[5] in {"✓ OK", "✗ NOT OK"} or r[4] in {"✓ OK", "✗ NOT OK"} for r in ws_wis[1:])
+
     # Download report once, second attempt is 404
     dl = client.get(f"{results_url}/download")
     assert dl.status_code == 200
