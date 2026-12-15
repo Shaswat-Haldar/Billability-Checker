@@ -46,7 +46,7 @@ def write_excel_report(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(
         str(out_path),
-        {"strings_to_formulas": False, "strings_to_urls": False, "constant_memory": True},
+        {"strings_to_formulas": False, "strings_to_urls": False},
     )
 
     fmt_header = wb.add_format(
@@ -282,7 +282,7 @@ def write_results_excel(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(
         str(out_path),
-        {"strings_to_formulas": False, "strings_to_urls": False, "constant_memory": True},
+        {"strings_to_formulas": False, "strings_to_urls": False},
     )
 
     fmt_header = wb.add_format(
